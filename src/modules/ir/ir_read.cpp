@@ -20,6 +20,7 @@
 
 #define IR_FREQUENCY 38000
 #define DUTY_CYCLE 0.330000
+#define IR_RX_STARTUP_DELAY_MS 400
 
 String uint32ToString(uint32_t value) {
     char buffer[12] = {0};
@@ -77,8 +78,6 @@ static String getParsedProtocolName(const decode_results &r) {
 }
 
 void IrRead::setup() {
-    irrecv.enableIRIn();
-
 #ifdef USE_BOOST
     hal_pmic_enable_otg();
 #endif
@@ -89,7 +88,16 @@ void IrRead::setup() {
     }
     if (count == 0) gsetIrRxPin(true);
 
-    setup_ir_pin(bruceConfigPins.irRx, INPUT);
+    // M5StickS3: use internal pull-up on the IR RX pin and let the receiver
+    // settle before arming IR capture.
+    setup_ir_pin(bruceConfigPins.irRx, INPUT_PULLUP);
+    delay(IR_RX_STARTUP_DELAY_MS);
+
+    irrecv.enableIRIn();
+
+    // enableIRIn() may reconfigure the pin as plain INPUT, so re-apply the pull-up.
+    setup_ir_pin(bruceConfigPins.irRx, INPUT_PULLUP);
+
     if (headless) return;
     returnToMenu = true;
     std::vector<Option> quickRemoteOptions = {
