@@ -620,6 +620,111 @@ static void applyDuckyDefines(String &line, const std::map<String, String> &defi
 }
 
 // ============================================================================
+// DUCKYSCRIPT 3.0 EXTENSIONS - HOLD/RELEASE, VAR, IF/ELSE, WHILE
+// ============================================================================
+
+static uint8_t resolveDuckyKey(String tok) {
+    tok.trim();
+    DuckyCommandLookup *cmd = findDuckyCommand(tok.c_str());
+    if (cmd != nullptr && cmd->type == DuckyCommandType_Cmd) return cmd->key;
+    if (tok.length() == 1) return (uint8_t)tok.charAt(0);
+    return 0;
+}
+
+// Replaces $name tokens with their stored value. Right-boundary check only
+// (left boundary is '$' itself), which also prevents $x matching inside $xx.
+static void applyDuckyVars(String &line, const std::map<String, String> &vars) {
+    for (const auto &entry : vars) {
+        String token = "$" + entry.first;
+        int from = 0;
+        while (true) {
+            int pos = line.indexOf(token, from);
+            if (pos < 0) break;
+            int after = pos + token.length();
+            bool rightOk = (after >= (int)line.length()) ||
+                           !(isAlphaNumeric(line.charAt(after)) || line.charAt(after) == '_');
+            if (rightOk) {
+                line = line.substring(0, pos) + entry.second + line.substring(after);
+                from = pos + entry.second.length();
+            } else {
+                from = pos + 1;
+            }
+        }
+    }
+}
+
+// Minimal left-to-right integer evaluator: + - * /, no precedence.
+// Doesn't handle a leading unary minus ("-5 + 3").
+static long evalDuckyExpr(String expr) {
+    expr.trim();
+    long result = 0;
+    char op = '+';
+    int i = 0, n = expr.length();
+    while (i <= n) {
+        int j = i;
+        while (j < n && expr.charAt(j) != '+' && expr.charAt(j) != '-' && expr.charAt(j) != '*' &&
+               expr.charAt(j) != '/')
+            j++;
+        String tok = expr.substring(i, j);
+        tok.trim();
+        long val = tok.toInt();
+        switch (op) {
+            case '+': result += val; break;
+            case '-': result -= val; break;
+            case '*': result *= val; break;
+            case '/': if (val != 0) result /= val; break;
+        }
+        if (j >= n) break;
+        op = expr.charAt(j);
+        i = j + 1;
+    }
+    return result;
+}
+
+static bool evalDuckyCondition(const String &condIn) {
+    String cond = condIn;
+    cond.trim();
+    static const char *ops[] = {"==", "!=", ">=", "<=", ">", "<"};
+    for (const char *opstr : ops) {
+        int pos = cond.indexOf(opstr);
+        if (pos < 0) continue;
+        long left = evalDuckyExpr(cond.substring(0, pos));
+        long right = evalDuckyExpr(cond.substring(pos + strlen(opstr)));
+        String o = opstr;
+        if (o == "==") return left == right;
+        if (o == "!=") return left != right;
+        if (o == ">=") return left >= right;
+        if (o == "<=") return left <= right;
+        if (o == ">") return left > right;
+        if (o == "<") return left < right;
+    }
+    return evalDuckyExpr(cond) != 0;
+}
+
+// Skips forward past an IF/WHILE body. If stopAtElse, returns false when it
+// lands right after a sibling ELSE at depth 0 (caller then executes normally
+// from there); otherwise returns true once it has consumed the matching
+// END_IF/END_WHILE. IF and WHILE share one depth counter, which is fine as
+// long as every opener has exactly one matching end.
+static bool skipDuckyBlock(File &payloadFile, bool stopAtElse) {
+    int depth = 0;
+    while (payloadFile.available()) {
+        String ln = payloadFile.readStringUntil('\n');
+        if (ln.endsWith("\r")) ln.remove(ln.length() - 1);
+        ln.trim();
+        if (ln.startsWith("IF ") || ln.startsWith("WHILE ")) {
+            depth++;
+        } else if (ln == "END_IF" || ln == "END_WHILE") {
+            if (depth == 0) return true;
+            depth--;
+        } else if (ln == "ELSE" && depth == 0 && stopAtElse) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// ============================================================================
 // START KEYBOARD - Creates fresh BLE instance with new stack
 // ============================================================================
 
@@ -863,6 +968,8 @@ void key_input(FS fs, const String &bad_script, HIDInterface *_hid) {
     String Argument = "";
     String RepeatTmp = "";
     std::map<String, String> duckyDefines;
+    std::map<String, String> duckyVars;
+    std::vector<long> whileStack;
 
     static int nextStringDelay = -1;
     static int defaultStringDelay = bruceConfig.badUSBBLEKeyDelay;
@@ -908,6 +1015,71 @@ void key_input(FS fs, const String &bad_script, HIDInterface *_hid) {
         // DEFINE stores a constant; every other line has its constants expanded first.
         if (parseDuckyDefine(lineContent, duckyDefines)) continue;
         if (!duckyDefines.empty()) applyDuckyDefines(lineContent, duckyDefines);
+
+        {
+            String trimmed = lineContent;
+            trimmed.trim();
+
+            if (trimmed.startsWith("VAR ")) {
+                String rest = trimmed.substring(4);
+                int eq = rest.indexOf('=');
+                if (eq > 0) {
+                    String name = rest.substring(0, eq);
+                    name.trim();
+                    if (name.startsWith("$")) name.remove(0, 1);
+                    String valExpr = rest.substring(eq + 1);
+                    if (!duckyVars.empty()) applyDuckyVars(valExpr, duckyVars);
+                    duckyVars[name] = String(evalDuckyExpr(valExpr));
+                }
+                continue;
+            }
+
+            if (!duckyVars.empty()) applyDuckyVars(lineContent, duckyVars);
+            trimmed = lineContent;
+            trimmed.trim();
+
+            if (trimmed.startsWith("HOLD ")) {
+                uint8_t k = resolveDuckyKey(trimmed.substring(5));
+                if (k) _hid->press(k);
+                printTFTBadUSBBLE("HOLD " + trimmed.substring(5), bruceConfig.priColor, true);
+                continue;
+            }
+            if (trimmed.startsWith("RELEASE ")) {
+                uint8_t k = resolveDuckyKey(trimmed.substring(8));
+                if (k) _hid->release(k);
+                printTFTBadUSBBLE("RELEASE " + trimmed.substring(8), bruceConfig.priColor, true);
+                continue;
+            }
+
+            if (trimmed.startsWith("IF ")) {
+                bool condVal = evalDuckyCondition(trimmed.substring(3));
+                if (!condVal) skipDuckyBlock(payloadFile, true);
+                continue;
+            }
+            if (trimmed == "ELSE") {
+                skipDuckyBlock(payloadFile, false);
+                continue;
+            }
+            if (trimmed == "END_IF") { continue; }
+
+            if (trimmed.startsWith("WHILE ")) {
+                long loopPos = payloadFile.position() - lineContent.length() - 1;
+                if (!evalDuckyCondition(trimmed.substring(6))) {
+                    skipDuckyBlock(payloadFile, false);
+                } else {
+                    whileStack.push_back(loopPos);
+                }
+                continue;
+            }
+            if (trimmed == "END_WHILE") {
+                if (!whileStack.empty()) {
+                    long back = whileStack.back();
+                    whileStack.pop_back();
+                    payloadFile.seek(back);
+                }
+                continue;
+            }
+        }
 
         int spaceIndex = lineContent.indexOf(' ');
 
