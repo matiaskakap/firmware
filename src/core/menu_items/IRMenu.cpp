@@ -6,6 +6,7 @@
 #include "modules/ir/custom_ir.h"
 #include "modules/ir/ir_jammer.h"
 #include "modules/ir/ir_read.h"
+#include "modules/ir/universal_remotes.h"
 #if defined(ARDUINO_M5STICK_S3)
 #include <M5Unified.h>
 #endif
@@ -15,9 +16,10 @@ void IRMenu::optionsMenu() {
     M5.Power.setExtOutput(true); // ENABLE 5V OUTPUT
 #endif
     options = {
-        {"TV-B-Gone", StartTvBGone              },
-        {"Custom IR", otherIRcodes              },
-        {"IR Read",   [=]() { IrRead(); }       },
+        {"TV-B-Gone",        StartTvBGone              },
+        {"Universal Remote", universalRemoteMenu       },
+        {"Custom IR",        otherIRcodes              },
+        {"IR Read",          [=]() { IrRead(); }       },
 #if !defined(LITE_VERSION)
         {"IR Jammer", startIrJammer             }, // Simple frequency-adjustable jammer
 #endif
