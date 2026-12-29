@@ -134,6 +134,11 @@ def _merge_bins_callback(target, source, env):
 # Automatically run after firmware.bin is generated
 senv.AddPostAction(str(app_bin), _merge_bins_callback)
 
+# Force firmware.bin (and therefore this post-action) to always run, even on
+# an incremental build where SCons would otherwise consider it already
+# up-to-date and silently skip the merge step (no error, no Bruce-*.bin).
+senv.AlwaysBuild(str(app_bin))
+
 # Optional manual target: depend on the three binaries and run the same callback
 # Wrap it in a lambda so SCons can call it without (target, source, env) if needed.
 senv.AddCustomTarget(
