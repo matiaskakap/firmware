@@ -1,3 +1,4 @@
+#include <LittleFS.h>
 #include "nrf_common.h"
 #include "../../core/bus_HAL.h"
 #include "../../core/mykeyboard.h"
@@ -6,25 +7,43 @@ RF24 NRFradio(bruceConfigPins.NRF24_bus.io0, bruceConfigPins.NRF24_bus.cs);
 HardwareSerial NRFSerial = HardwareSerial(2); // Uses UART2 for External NRF's
 SPIClass *NRFSPI;
 
+#define NRF_HIDE_FILE "/nrf_disclaimer_off"
+
 void nrf_info() {
     tft.fillScreen(bruceConfig.bgColor);
     tft.setTextSize(FM);
     tft.setTextColor(TFT_RED, bruceConfig.bgColor);
-    tft.drawCentreString("_Disclaimer_", tftWidth / 2, 10, 1);
-    tft.setTextColor(TFT_WHITE, bruceConfig.bgColor);
+    tft.drawCentreString("_Disclaimer_", tftWidth / 2, 5, 1);
     tft.setTextSize(FP);
-    tft.setCursor(15, 33);
-    padprintln("These functions were made to be used in a controlled environment for STUDY only.");
-    padprintln("");
-    padprintln("DO NOT use these functions to harm people or companies, you can go to jail!");
-    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
-    padprintln("");
+    tft.setTextColor(TFT_WHITE, bruceConfig.bgColor);
+    tft.setCursor(15, 24);
     padprintln(
-        "This device is VERY sensible to noise, so long wires or passing near VCC line can make "
-        "things go wrong."
+        "This firmware isn't made by Bruce devs, it's made by a stupid ahh kid who is "
+        "trying to fix problems. DO NOT use NRF jamming for illegal things. Anything I "
+        "changed here and misused is YOUR responsibility, not mine. You will be "
+        "responsible for what you do with this device. By continuing you agree with "
+        "the text above."
     );
+    tft.setTextColor(TFT_RED, bruceConfig.bgColor);
+    padprintln("YOU HAVE BEEN WARNED!");
+    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
+    tft.drawCentreString("OK: continue  ESC: never show", tftWidth / 2, tftHeight - 12, 1);
     delay(1000);
-    while (!check(AnyKeyPress)) { vTaskDelay(pdMS_TO_TICKS(1)); }
+    check(SelPress);
+    check(EscPress);
+    while (true) {
+        if (check(EscPress)) {
+            File f = LittleFS.open(NRF_HIDE_FILE, "w");
+            if (f) f.close();
+            break;
+        }
+        if (check(SelPress)) break;
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
+void nrf_disclaimer() {
+    if (!LittleFS.exists(NRF_HIDE_FILE)) nrf_info();
 }
 
 bool nrf_start(NRF24_MODE mode) {

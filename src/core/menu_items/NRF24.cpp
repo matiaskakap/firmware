@@ -1,3 +1,4 @@
+#include "../../modules/NRF24/nrf_common.h"
 #include "NRF24.h"
 #include "core/display.h"
 #include "core/utils.h"
@@ -7,6 +8,7 @@
 #include "modules/NRF24/nrf_spectrum.h"
 
 void NRF24Menu::optionsMenu() {
+    nrf_disclaimer();
     options.clear();
     options.push_back({"Information", nrf_info});
     options.push_back({"Spectrum", nrf_spectrum});

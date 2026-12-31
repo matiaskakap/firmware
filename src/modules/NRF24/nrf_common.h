@@ -22,3 +22,5 @@ bool nrf_start(NRF24_MODE mode);
 
 void nrf_info();
 #endif
+
+void nrf_disclaimer();
