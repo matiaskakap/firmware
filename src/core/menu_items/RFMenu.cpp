@@ -14,7 +14,9 @@
 #include "modules/rf/rf_protopirate.h"
 
 void RFMenu::optionsMenu() {
+    rf_disclaimer();
     options = {
+        {"Information",     rf_info                   },
         {"Scan/copy",       [=]() { RFScan(); }       },
 #if !defined(LITE_VERSION)
         {"ProtoPirate",     rf_protopirate            },

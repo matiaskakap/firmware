@@ -8,6 +8,7 @@
 #include "esp_mac.h"
 #include "modules/ble/ble_common.h"
 #include <NimBLEDevice.h>
+#include <algorithm>
 #include <map>
 #if defined(USB_as_HID)
 #include "tusb.h"
@@ -970,6 +971,7 @@ void key_input(FS fs, const String &bad_script, HIDInterface *_hid) {
     std::map<String, String> duckyDefines;
     std::map<String, String> duckyVars;
     std::vector<long> whileStack;
+    std::vector<uint8_t> duckyHeldKeys; // keys currently down via HOLD, kept across other commands
 
     static int nextStringDelay = -1;
     static int defaultStringDelay = bruceConfig.badUSBBLEKeyDelay;
@@ -1040,13 +1042,21 @@ void key_input(FS fs, const String &bad_script, HIDInterface *_hid) {
 
             if (trimmed.startsWith("HOLD ")) {
                 uint8_t k = resolveDuckyKey(trimmed.substring(5));
-                if (k) _hid->press(k);
+                if (k) {
+                    _hid->press(k);
+                    duckyHeldKeys.push_back(k);
+                }
                 printTFTBadUSBBLE("HOLD " + trimmed.substring(5), bruceConfig.priColor, true);
                 continue;
             }
             if (trimmed.startsWith("RELEASE ")) {
                 uint8_t k = resolveDuckyKey(trimmed.substring(8));
-                if (k) _hid->release(k);
+                if (k) {
+                    _hid->release(k);
+                    duckyHeldKeys.erase(
+                        std::remove(duckyHeldKeys.begin(), duckyHeldKeys.end(), k), duckyHeldKeys.end()
+                    );
+                }
                 printTFTBadUSBBLE("RELEASE " + trimmed.substring(8), bruceConfig.priColor, true);
                 continue;
             }
@@ -1170,7 +1180,33 @@ void key_input(FS fs, const String &bad_script, HIDInterface *_hid) {
                             _hid->press(Argument.charAt(idx));
                         }
                     }
-                    _hid->releaseAll();
+                    if (duckyHeldKeys.empty()) {
+                        // No HOLD in effect: identical to original behavior.
+                        _hid->releaseAll();
+                    } else {
+                        // A HOLD is active: release only the keys THIS command just
+                        // pressed, so manually-held keys stay down.
+                        if (PriCmd->type == DuckyCommandType_Cmd) {
+                            _hid->release(PriCmd->key);
+                        } else if (PriCmd->type == DuckyCommandType_Combination) {
+                            DuckyCombination *comb = findDuckyCombination(Cmd);
+                            if (comb != nullptr) {
+                                _hid->release(comb->key1);
+                                _hid->release(comb->key2);
+                                if (comb->key3 != 0) _hid->release(comb->key3);
+                            }
+                        }
+                        if (ArgCmd != nullptr && PriCmd != nullptr && ArgCmd->type == DuckyCommandType_Cmd &&
+                            PriCmd->type == DuckyCommandType_Cmd) {
+                            _hid->release(ArgCmd->key);
+                        } else if (
+                            PriCmd != nullptr && PriCmd->type == DuckyCommandType_Cmd && Argument.length() > 0
+                        ) {
+                            for (int idx = 0; idx < Argument.length(); idx++) {
+                                _hid->release(Argument.charAt(idx));
+                            }
+                        }
+                    }
                 }
             }
 

@@ -37,4 +37,7 @@ uint64_t reverse_bits(uint64_t num, uint8_t bits);
 
 String rf_subghz_header(float frequencyMHz);
 
+void rf_info();
+void rf_disclaimer();
+
 #endif

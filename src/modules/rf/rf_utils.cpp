@@ -1,7 +1,10 @@
 #include "rf_utils.h"
 #include "core/bus_HAL.h"
+#include "core/display.h"
+#include "core/mykeyboard.h"
 #include "core/sd_functions.h"
 #include "core/settings.h"
+#include <LittleFS.h>
 
 // CRC-64-ECMA constants
 const uint64_t CRC64_ECMA_POLY = 0x42F0E1EBA9EA3693; // Polynomial for CRC-64-ECMA
@@ -629,3 +632,55 @@ void rf_range_selection(float currentFrequency) {
 // keeloq_encrypt / keeloq_decrypt / keeloq_normal_learning moved to
 // protocols/rf_keeloq.cpp (declared via protocols/rf_keeloq.h, included by
 // rf_utils.h). reverse_bits stays here since it is a general bit helper.
+
+#define RF_HIDE_FILE "/rf_disclaimer_off"
+
+void rf_info() {
+    tft.fillScreen(bruceConfig.bgColor);
+    tft.setTextSize(FM);
+    tft.setTextColor(TFT_RED, bruceConfig.bgColor);
+    tft.drawCentreString("_Disclaimer_", tftWidth / 2, 5, 1);
+
+    tft.setTextSize(FP);
+    tft.setTextColor(TFT_WHITE, bruceConfig.bgColor);
+    tft.setCursor(15, 24);
+    padprintln(
+        "This firmware isn't made from Bruce DEVS, it's made from a teenage boy who is "
+        "discovering life, anyway,"
+    );
+    tft.setTextColor(TFT_RED, bruceConfig.bgColor);
+    padprint("ANYTHING ");
+    tft.setTextColor(TFT_WHITE, bruceConfig.bgColor);
+    padprintln("you do with this tool is YOUR fault and YOUR responsibility!");
+    padprintln(
+        "I'm NOT responsible for SHIT you're doing, you do shit, you clean your shit! By "
+        "proceeding, you agree with everything above!"
+    );
+
+    tft.setTextSize(FM);
+    tft.setTextColor(TFT_RED, bruceConfig.bgColor);
+    padprintln("YOU HAVE BEEN WARNED!!!!");
+
+    tft.setTextSize(FP);
+    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
+    tft.drawCentreString("OK: continue   ESC: never show again", tftWidth / 2, tftHeight - 12, 1);
+
+    delay(1000);
+    check(SelPress);
+    check(EscPress);
+    while (true) {
+        if (check(EscPress)) {
+            if (setupLittleFS()) {
+                File f = LittleFS.open(RF_HIDE_FILE, FILE_WRITE);
+                if (f) f.close();
+            }
+            break;
+        }
+        if (check(SelPress)) break;
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
+void rf_disclaimer() {
+    if (!(setupLittleFS() && LittleFS.exists(RF_HIDE_FILE))) rf_info();
+}
