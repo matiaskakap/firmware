@@ -523,7 +523,11 @@ void performJamming(JammerState &state, IRsend &irsend) {
 
 /**
  * Implement basic jamming mode with fixed, equal mark/space timing
- * Uses both direct LED control and IR library for maximum effectiveness
+ * Sends the pattern through the IR library only: sendRaw() drives the carrier
+ * in hardware (RMT/LEDC) at the exact selected frequency, which a manual
+ * digitalWrite()/delayMicroseconds() loop cannot match on a multitasking
+ * ESP32 (RTOS/interrupt jitter throws the bit-banged carrier off-frequency).
+ * Repeating the burst count with jamDensity is what actually scales strength.
  *
  * @param state Current jammer configuration
  * @param irsend IR transmitter interface
@@ -533,24 +537,18 @@ void performBasicJamming(JammerState &state, IRsend &irsend) {
 
     // Throttle transmission rate to prevent hardware overload
     if (currentMillis - state.last_update > 20) {
-        // Method 1: Direct LED control for precise timing
-        // Generates simple square wave with equal mark/space duration
-        for (int i = 0; i < 50 * state.jamDensity; i++) {
-            digitalWrite(bruceConfigPins.irTx, HIGH);
-            delayMicroseconds(state.markTiming);
-            digitalWrite(bruceConfigPins.irTx, LOW);
-            delayMicroseconds(state.markTiming);
-        }
-
-        // Method 2: Use IR library for compatibility with different protocols
-        irsend.sendRaw(state.basicPattern, 20, getFrequency(state.current_freq_idx));
+        uint16_t freq = getFrequency(state.current_freq_idx);
+        uint8_t reps = 1 + state.jamDensity / 2; // scale burst count with density
+        for (uint8_t i = 0; i < reps; i++) { irsend.sendRaw(state.basicPattern, 20, freq); }
         state.last_update = currentMillis;
     }
 }
 
 /**
  * Implement enhanced basic jamming with separate mark/space timing control
- * This mode provides more precise control over IR signal characteristics
+ * This mode provides more precise control over IR signal characteristics.
+ * Same rationale as performBasicJamming: sendRaw() alone for an accurate
+ * carrier, with repeat count scaling jam strength.
  *
  * @param state Current jammer configuration
  * @param irsend IR transmitter interface
@@ -560,17 +558,9 @@ void performEnhancedBasicJamming(JammerState &state, IRsend &irsend) {
 
     // Throttle transmission rate
     if (currentMillis - state.last_update > 20) {
-        // Method 1: Direct LED control with separate mark/space timing
-        // Provides more flexibility to target specific IR protocols
-        for (int i = 0; i < 25 * state.jamDensity; i++) {
-            digitalWrite(bruceConfigPins.irTx, HIGH);
-            delayMicroseconds(state.markTiming);
-            digitalWrite(bruceConfigPins.irTx, LOW);
-            delayMicroseconds(state.spaceTiming);
-        }
-
-        // Method 2: Use IR library with custom pattern
-        irsend.sendRaw(state.basicPattern, 20, getFrequency(state.current_freq_idx));
+        uint16_t freq = getFrequency(state.current_freq_idx);
+        uint8_t reps = 1 + state.jamDensity / 2; // scale burst count with density
+        for (uint8_t i = 0; i < reps; i++) { irsend.sendRaw(state.basicPattern, 20, freq); }
         state.last_update = currentMillis;
     }
 }
@@ -603,16 +593,11 @@ void performSweepJamming(JammerState &state, IRsend &irsend) {
         // Update pattern array with new timings
         updatePatterns(state);
 
-        // Direct LED control for precise timing
-        for (int i = 0; i < 20 * state.jamDensity; i++) {
-            digitalWrite(bruceConfigPins.irTx, HIGH);
-            delayMicroseconds(state.markTiming);
-            digitalWrite(bruceConfigPins.irTx, LOW);
-            delayMicroseconds(state.markTiming);
-        }
-
-        // Also use IR library for protocol compatibility
-        irsend.sendRaw(state.basicPattern, 20, getFrequency(state.current_freq_idx));
+        // sendRaw() alone: accurate hardware carrier at the swept timing,
+        // repeated to scale strength with density (see performBasicJamming).
+        uint16_t freq = getFrequency(state.current_freq_idx);
+        uint8_t reps = 1 + state.jamDensity / 2;
+        for (uint8_t i = 0; i < reps; i++) { irsend.sendRaw(state.basicPattern, 20, freq); }
         state.last_update = currentMillis;
     }
 }
@@ -634,12 +619,12 @@ void performRandomJamming(JammerState &state, IRsend &irsend) {
             state.randomPattern[i] = random(5, 1000); // Random durations between 5-1000µs
         }
 
-        // Send multiple random patterns based on jam density
+        // Send multiple random patterns based on jam density, hopping to a
+        // different carrier frequency every single burst so the whole
+        // 30-56kHz band gets covered every cycle instead of mostly sitting
+        // on one frequency with an occasional chance to move.
         for (int i = 0; i < state.jamDensity / 2 + 1; i++) {
-            // Randomly change carrier frequency to disrupt more protocols
-            if (random(10) < 3) { state.current_freq_idx = random(NUM_FREQS); }
-
-            // Send the random pattern at the selected frequency
+            state.current_freq_idx = (state.current_freq_idx + 1) % NUM_FREQS;
             irsend.sendRaw(state.randomPattern, 30, getFrequency(state.current_freq_idx));
         }
 
@@ -659,13 +644,13 @@ void performEmptyJamming(JammerState &state, IRsend &irsend) {
 
     // Medium update rate optimized for empty packet transmission
     if (currentMillis - state.last_update > 50) {
-        // Send multiple empty packets at the current frequency
+        // Send multiple empty packets, hopping frequency every single packet
+        // so every carrier in the band gets hit each cycle (was a 40% chance
+        // to hop at all, so it used to spend most of its time on one freq).
         for (int i = 0; i < state.jamDensity; i++) {
             irsend.sendRaw(state.emptyPattern, 4, getFrequency(state.current_freq_idx));
+            state.current_freq_idx = (state.current_freq_idx + 1) % NUM_FREQS;
         }
-
-        // Occasionally change frequency (40% chance)
-        if (random(5) < 2) { state.current_freq_idx = (state.current_freq_idx + 1) % NUM_FREQS; }
 
         state.last_update = currentMillis;
     }
